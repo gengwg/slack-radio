@@ -2,6 +2,7 @@ import asyncio
 import re
 import subprocess
 import tempfile
+from itertools import groupby
 from pathlib import Path
 
 import edge_tts
@@ -15,6 +16,7 @@ CHAPTER_GAP = 1.0
 CONCURRENCY = 4
 RETRIES = 3
 UNSPEAKABLE = "This message can't be read aloud."
+UNSPEAKABLE_RUN = "These messages can't be read aloud."
 
 
 async def _synthesize(jobs: list[tuple[Line, str, Path]]) -> None:
@@ -38,15 +40,24 @@ async def _synthesize(jobs: list[tuple[Line, str, Path]]) -> None:
                 return
             except NoAudioReceived:
                 pass  # Also raised for a script the voice does not know.
-            # Replace only the message it cannot speak. If the service itself is
-            # down, the replacement fails too and stops the run.
-            spoken = bytearray()
+            heard: list[bytes | None] = []
             for part in line.parts or [line.text]:
                 try:
                     await speak(part, voice, path)
+                    heard.append(path.read_bytes())
                 except NoAudioReceived:
-                    await speak(UNSPEAKABLE, voice, path)
-                spoken += path.read_bytes()
+                    heard.append(None)
+            # Replace only the messages it cannot speak, with one notice for
+            # those in a row. If the service itself is down, the notice fails
+            # too and stops the run.
+            spoken = bytearray()
+            for unspeakable, group in groupby(heard, lambda a: a is None):
+                audio = list(group)
+                if unspeakable:
+                    notice = UNSPEAKABLE if len(audio) == 1 else UNSPEAKABLE_RUN
+                    await speak(notice, voice, path)
+                    audio = [path.read_bytes()]
+                spoken += b"".join(audio)
             path.write_bytes(spoken)
 
     await asyncio.gather(*(one(*job) for job in jobs))
