@@ -79,3 +79,8 @@ def test_build_script_drops_empty_conversations():
     chapters = build_script([conv], NAMES)
     assert [c.title for c in chapters] == ["Intro"]
     assert chapters[0].lines[0].text == "Slack Radio. You're all caught up."
+
+
+def test_a_url_python_cannot_parse_is_still_read():
+    for text in ("see http://[NODE_IP]:8080/healthz now", "<http://[NODE_IP]:8080/x>"):
+        assert "link to a website" in speakable(text, str)

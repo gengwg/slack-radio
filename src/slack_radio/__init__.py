@@ -13,7 +13,10 @@ def main() -> None:
         description="Read your unread Slack messages aloud."
     )
     parser.add_argument(
-        "--out", type=Path, default=Path("out"), help="directory to serve"
+        "--out",
+        type=Path,
+        default=Path(os.environ.get("SLACK_RADIO_OUT") or "out"),
+        help="directory to serve",
     )
     parser.add_argument("--voices", type=Path, default=Path("voices.json"))
     parser.add_argument("--base-url", default=os.environ.get("SLACK_RADIO_BASE_URL"))
@@ -26,6 +29,13 @@ def main() -> None:
     args = parser.parse_args()
     if not (args.dry_run or args.base_url):
         parser.error("set --base-url or SLACK_RADIO_BASE_URL to where --out is served")
+
+    episodes = args.out / "episodes"
+    if not args.dry_run:
+        # First, so old episodes go even when nothing is unread or the run fails.
+        episodes.mkdir(parents=True, exist_ok=True)
+        feed.prune(episodes)
+        feed.write_feed(args.out, args.base_url)
 
     client = make_client(os.environ["SLACK_USER_TOKEN"])
     skip = [s.strip().lstrip("#") for s in args.skip.split(",") if s.strip()]
@@ -56,9 +66,6 @@ def main() -> None:
     cast = voices.assign(args.voices, team_id, speakers)
     cast[NARRATOR] = voices.NARRATOR_VOICE
 
-    episodes = args.out / "episodes"
-    episodes.mkdir(parents=True, exist_ok=True)
-    feed.prune(episodes)
     now = datetime.now().astimezone()
     mp3 = episodes / f"{now:%Y%m%d-%H%M%S}.mp3"
     seconds = audio.render(chapters, cast, mp3, f"Slack Radio {now:%Y-%m-%d %H:%M}")
