@@ -1,3 +1,6 @@
+import os
+import time
+
 import pytest
 
 import slack_radio
@@ -28,17 +31,23 @@ def test_the_out_directory_comes_from_the_environment(cli, monkeypatch):
         slack_radio.feed, "write_feed", lambda out, url: written.append(str(out))
     )
     slack_radio.main()
-    assert written == ["out/secret"]
+    assert set(written) == {"out/secret"}
 
 
-def test_a_failed_run_keeps_the_episodes_the_feed_lists(cli, monkeypatch):
-    pruned = []
-    monkeypatch.setattr(slack_radio.feed, "prune", pruned.append)
+def test_old_episodes_go_even_when_the_run_fails(cli, monkeypatch):
+    episodes = cli / "out/secret/episodes"
+    episodes.mkdir(parents=True)
+    for name, days in (("old", 30), ("new", 1)):
+        (episodes / f"{name}.mp3").write_bytes(b"x")
+        then = time.time() - days * 86400
+        os.utime(episodes / f"{name}.mp3", (then, then))
 
     def fail(*args):
         raise RuntimeError("no network")
 
-    monkeypatch.setattr(slack_radio.audio, "render", fail)
+    monkeypatch.setattr(slack_radio, "fetch_unreads", fail)
     with pytest.raises(RuntimeError):
         slack_radio.main()
-    assert pruned == []
+    assert [p.name for p in episodes.iterdir()] == ["new.mp3"]
+    listed = (cli / "out/secret/feed.xml").read_text()
+    assert "new.mp3" in listed and "old.mp3" not in listed

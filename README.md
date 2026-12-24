@@ -49,7 +49,8 @@ On a machine that stays on, with the phone and that machine in the same tailnet:
 
    Generate `<random>` with `uv run python -c "import secrets; print(secrets.token_urlsafe(16))"`,
    then `mkdir -p out && touch out/index.html` to hide the directory listing. The command above
-   now writes there too.
+   now writes there too. Delete `out/feed.xml` and `out/episodes/` if you ran it before: they
+   would still be served at the guessable address.
 2. Make sure the phone can reach port 8000. If the tailnet's access rules only allow SSH between
    your devices, add one: source `autogroup:member`, destination `autogroup:self`, port
    `tcp:8000`. If ufw is on, allow only the phone:

@@ -1,3 +1,4 @@
+import pytest
 from slack_sdk.errors import SlackApiError
 
 from slack_radio.slack import fetch_unreads
@@ -90,7 +91,7 @@ def test_a_user_slack_will_not_describe_does_not_stop_the_episode():
     class Slack(FakeSlack):
         def users_info(self, user):
             if user == "U1":
-                raise SlackApiError("user_not_visible", {"ok": False})
+                raise SlackApiError("no", {"error": "user_not_visible"})
             return super().users_info(user)
 
     _, convs, name_of = fetch_unreads(Slack())
@@ -106,3 +107,55 @@ def test_a_reply_also_sent_to_the_channel_is_read_once(monkeypatch):
     general = next(c for c in fetch_unreads(FakeSlack())[1] if c.name == "general")
     assert [m.text for m in general.messages] == ["my question", "third", "late"]
     assert [r.text for r in general.messages[0].replies] == ["answer"]
+
+
+def general_of(history, replies, monkeypatch, client=None):
+    monkeypatch.setitem(HISTORY, "C1", history)
+    for ts, thread in replies.items():
+        monkeypatch.setitem(REPLIES, ts, thread)
+    convs = fetch_unreads(client or FakeSlack())[1]
+    return next((c for c in convs if c.name == "general"), None)
+
+
+def test_a_reply_sent_to_the_channel_is_read_when_its_thread_is_not(monkeypatch):
+    alert = {"ts": "103", "user": "UB", "bot_id": "B1", "text": "Disk full"}
+    reply = {"ts": "104", "user": "U1", "text": "on it", "thread_ts": "103"}
+    general = general_of(
+        [reply | {"subtype": "thread_broadcast"}, alert | {"reply_count": 1}],
+        {"103": [alert, reply]},
+        monkeypatch,
+    )
+    assert [m.text for m in general.messages] == ["on it"]
+
+
+def test_a_channel_slack_refuses_is_skipped_and_reported(capsys):
+    class Slack(FakeSlack):
+        def conversations_history(self, channel, oldest, limit):
+            if channel == "D1":
+                raise SlackApiError("no", {"error": "channel_not_found"})
+            return super().conversations_history(channel, oldest, limit)
+
+        def conversations_replies(self, channel, ts, oldest, limit):
+            raise SlackApiError("no", {"error": "thread_not_found"})
+
+    _, convs, _ = fetch_unreads(Slack())
+    assert "Bob" not in [c.name for c in convs]
+    assert "third" in [m.text for c in convs for m in c.messages]
+    err = capsys.readouterr().err
+    assert "channel_not_found" in err and "thread_not_found" in err
+
+
+def test_an_error_that_affects_everything_still_fails():
+    class Slack(FakeSlack):
+        def conversations_info(self, channel):
+            raise SlackApiError("no", {"error": "token_expired"})
+
+    with pytest.raises(SlackApiError):
+        fetch_unreads(Slack())
+
+    class NoScope(FakeSlack):
+        def users_info(self, user):
+            raise SlackApiError("no", {"error": "missing_scope"})
+
+    with pytest.raises(SlackApiError):
+        fetch_unreads(NoScope())

@@ -1,7 +1,7 @@
 import html
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from slack_radio.slack import Conversation, Message
@@ -83,6 +83,8 @@ def _message_text(m: Message, name_of: NameOf) -> str:
 class Line:
     speaker: str | None  # Slack author ID, or NARRATOR
     text: str
+    # The messages merged into `text`, to find the one a voice cannot speak.
+    parts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -95,8 +97,9 @@ def _say(lines: list[Line], speaker: str | None, text: str) -> None:
     # Merge consecutive lines from the same speaker into one TTS call.
     if lines and lines[-1].speaker == speaker:
         lines[-1].text += " " + text
+        lines[-1].parts.append(text)
     else:
-        lines.append(Line(speaker, text))
+        lines.append(Line(speaker, text, [text]))
 
 
 def _read(

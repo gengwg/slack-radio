@@ -7,7 +7,7 @@ from pathlib import Path
 import edge_tts
 from edge_tts.exceptions import NoAudioReceived
 
-from slack_radio.speech import Chapter
+from slack_radio.speech import Chapter, Line
 
 RATE = 24000
 LINE_GAP = 0.35
@@ -17,7 +17,7 @@ RETRIES = 3
 UNSPEAKABLE = "This message can't be read aloud."
 
 
-async def _synthesize(jobs: list[tuple[str, str, Path]]) -> None:
+async def _synthesize(jobs: list[tuple[Line, str, Path]]) -> None:
     sem = asyncio.Semaphore(CONCURRENCY)
 
     async def speak(text: str, voice: str, path: Path) -> None:
@@ -31,14 +31,23 @@ async def _synthesize(jobs: list[tuple[str, str, Path]]) -> None:
                     raise
                 await asyncio.sleep(2**attempt)
 
-    async def one(text: str, voice: str, path: Path) -> None:
+    async def one(line: Line, voice: str, path: Path) -> None:
         async with sem:
             try:
-                await speak(text, voice, path)
+                await speak(line.text, voice, path)
+                return
             except NoAudioReceived:
-                # Also raised for a script the voice does not know. If the
-                # service itself is down, this fails too and stops the run.
-                await speak(UNSPEAKABLE, voice, path)
+                pass  # Also raised for a script the voice does not know.
+            # Replace only the message it cannot speak. If the service itself is
+            # down, the replacement fails too and stops the run.
+            spoken = bytearray()
+            for part in line.parts or [line.text]:
+                try:
+                    await speak(part, voice, path)
+                except NoAudioReceived:
+                    await speak(UNSPEAKABLE, voice, path)
+                spoken += path.read_bytes()
+            path.write_bytes(spoken)
 
     await asyncio.gather(*(one(*job) for job in jobs))
 
@@ -121,7 +130,7 @@ def render(
             paths = []
             for line in c.lines:
                 path = Path(tmp, f"{len(jobs):05}.mp3")
-                jobs.append((line.text, voices[line.speaker], path))
+                jobs.append((line, voices[line.speaker], path))
                 paths.append(path)
             layout.append((c.title, paths))
         asyncio.run(_synthesize(jobs))

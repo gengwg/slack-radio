@@ -24,7 +24,7 @@ If the existing uv environment cannot run these checks offline, report the missi
 ## Runtime effects and private files
 
 - Both CLI modes are live Slack reads. `--dry-run` still needs the user token, fetches current unread messages, and prints private message text to the terminal; it skips TTS, voice persistence, feed writes, and pruning. It is not an offline preview.
-- A normal run reads Slack, sends message/chapter text to Microsoft through `edge-tts`, updates `voices.json`, writes MP3 episodes and `feed.xml`, and prunes episodes older than three days after rendering. It does not mark Slack messages read. Require explicit approval before either live mode or a systemd generation run, and make the Microsoft data flow clear when proposing cloud-TTS changes.
+- A normal run reads Slack, sends message/chapter text to Microsoft through `edge-tts`, updates `voices.json`, writes MP3 episodes and `feed.xml`, and prunes episodes older than three days before anything else. It does not mark Slack messages read. Require explicit approval before either live mode or a systemd generation run, and make the Microsoft data flow clear when proposing cloud-TTS changes.
 - `.env`, `voices.json`, and `out/` are intentionally ignored local/private state. The voice file contains Slack identities, while episodes contain work messages. Never commit, publish, or paste real tokens, message text, voice mappings, feed URLs with secret path components, or generated audio into docs/tests/tickets. Use synthetic test data.
 - Pruning deletes `*.mp3` files under the selected output's `episodes/` directory. Do not point commands at unrelated output directories or manually delete/prune user artifacts without confirmation.
 

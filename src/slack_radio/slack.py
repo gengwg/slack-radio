@@ -1,7 +1,8 @@
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
-from functools import cache
+from functools import cache, partial
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -10,6 +11,18 @@ from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
 TYPES = "im,mpim,private_channel,public_channel"
 KEEP_SUBTYPES = {None, "file_share", "thread_broadcast", "me_message"}
 MAX_PER_CONVERSATION = 100
+# Errors about one item. Any other, such as an expired token or a missing scope,
+# affects every call and must stop the run instead of leaving messages out.
+ITEM_ERRORS = {
+    "access_denied",
+    "channel_not_found",
+    "is_archived",
+    "not_in_channel",
+    "message_not_found",
+    "thread_not_found",
+    "user_not_found",
+    "user_not_visible",
+}
 
 
 @dataclass
@@ -34,6 +47,18 @@ def make_client(token: str) -> WebClient:
     return client
 
 
+def _unless_refused(what: str, call: Callable[[], dict]) -> dict | None:
+    """Return the response, or None (and say so) if Slack refuses only this item."""
+    try:
+        return call()
+    except SlackApiError as e:
+        error = e.response.get("error")
+        if error not in ITEM_ERRORS:
+            raise
+        print(f"Skipped {what}: {error}", file=sys.stderr)
+        return None
+
+
 def fetch_unreads(
     client: WebClient, skip: Sequence[str] = ()
 ) -> tuple[str, list[Conversation], Callable[[str], str]]:
@@ -43,10 +68,8 @@ def fetch_unreads(
 
     @cache
     def user(uid: str) -> dict:
-        try:
-            return client.users_info(user=uid)["user"]
-        except SlackApiError:  # one hidden or deleted user must not stop the episode
-            return {"name": "someone", "profile": {}}
+        found = _unless_refused(f"user {uid}", partial(client.users_info, user=uid))
+        return found["user"] if found else {"name": "someone", "profile": {}}
 
     def user_name(uid: str) -> str:
         u = user(uid)
@@ -67,7 +90,13 @@ def fetch_unreads(
         types=TYPES, exclude_archived=True, limit=200
     ):
         for c in page["channels"]:
-            info = client.conversations_info(channel=c["id"])["channel"]
+            where = f"conversation {c['id']}"
+            found = _unless_refused(
+                where, partial(client.conversations_info, channel=c["id"])
+            )
+            if not found:
+                continue
+            info = found["channel"]
             if any(fnmatch(info.get("name", ""), pattern) for pattern in skip):
                 continue
             last_read = info.get("last_read")
@@ -77,31 +106,45 @@ def fetch_unreads(
             # as `oldest`; everything in them is unread.
             if not last_read.strip("0."):
                 last_read = None
-            history = client.conversations_history(
-                channel=c["id"], oldest=last_read, limit=MAX_PER_CONVERSATION
-            )["messages"]
+            found = _unless_refused(
+                where,
+                partial(
+                    client.conversations_history,
+                    channel=c["id"],
+                    oldest=last_read,
+                    limit=MAX_PER_CONVERSATION,
+                ),
+            )
+            if not found:
+                continue
             messages = []
-            threads = {m["ts"] for m in history if m.get("reply_count")}
-            for m in reversed(history):
-                # Also sent to the channel, but read with its thread.
-                if (
-                    m.get("subtype") == "thread_broadcast"
-                    and m.get("thread_ts") in threads
-                ):
+            read_in_thread = set()
+            for m in reversed(found["messages"]):
+                # A thread reply also sent to the channel.
+                if m["ts"] in read_in_thread:
                     continue
-                replies = []
+                thread = []
                 if m.get("reply_count"):
-                    thread = client.conversations_replies(
-                        channel=c["id"], ts=m["ts"], oldest=last_read, limit=200
-                    )["messages"]
-                    replies = [
-                        r for x in thread if x["ts"] != m["ts"] and (r := to_message(x))
-                    ]
+                    replies_found = _unless_refused(
+                        f"thread {m['ts']} in {where}",
+                        partial(
+                            client.conversations_replies,
+                            channel=c["id"],
+                            ts=m["ts"],
+                            oldest=last_read,
+                            limit=200,
+                        ),
+                    )
+                    thread = replies_found["messages"] if replies_found else []
+                replies = [
+                    r for x in thread if x["ts"] != m["ts"] and (r := to_message(x))
+                ]
                 # Keep my own thread parent when others replied to it.
                 msg = to_message(m, keep_mine=bool(replies))
                 if msg:
                     msg.replies = replies
                     messages.append(msg)
+                    read_in_thread.update(x["ts"] for x in thread)
             if not messages:
                 continue
             if info.get("is_im"):
