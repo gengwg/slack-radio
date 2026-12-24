@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import edge_tts
+from edge_tts.exceptions import NoAudioReceived
 
 from slack_radio.speech import Chapter
 
@@ -13,22 +14,31 @@ LINE_GAP = 0.35
 CHAPTER_GAP = 1.0
 CONCURRENCY = 4
 RETRIES = 3
+UNSPEAKABLE = "This message can't be read aloud."
 
 
 async def _synthesize(jobs: list[tuple[str, str, Path]]) -> None:
     sem = asyncio.Semaphore(CONCURRENCY)
 
+    async def speak(text: str, voice: str, path: Path) -> None:
+        # The Edge endpoint fails intermittently (e.g. NoAudioReceived); retry.
+        for attempt in range(RETRIES):
+            try:
+                await edge_tts.Communicate(text, voice).save(str(path))
+                return
+            except Exception:
+                if attempt == RETRIES - 1:
+                    raise
+                await asyncio.sleep(2**attempt)
+
     async def one(text: str, voice: str, path: Path) -> None:
         async with sem:
-            # The Edge endpoint fails intermittently (e.g. NoAudioReceived); retry.
-            for attempt in range(RETRIES):
-                try:
-                    await edge_tts.Communicate(text, voice).save(str(path))
-                    return
-                except Exception:
-                    if attempt == RETRIES - 1:
-                        raise
-                    await asyncio.sleep(2**attempt)
+            try:
+                await speak(text, voice, path)
+            except NoAudioReceived:
+                # Also raised for a script the voice does not know. If the
+                # service itself is down, this fails too and stops the run.
+                await speak(UNSPEAKABLE, voice, path)
 
     await asyncio.gather(*(one(*job) for job in jobs))
 

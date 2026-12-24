@@ -13,14 +13,17 @@ Bot messages are skipped and nothing is marked as read.
    ```
    SLACK_USER_TOKEN=xoxp-...
    SLACK_RADIO_BASE_URL=http://<this-machine-ip>:8000
-   SLACK_RADIO_SKIP=ext-ops-*,alerts   # optional: channels to leave out, * patterns allowed
+   # optional: channels to leave out, * patterns allowed
+   SLACK_RADIO_SKIP=ext-ops-*,alerts
    ```
+
+   Keep comments on their own line: systemd reads one after a value as part of it.
 
 ## Use
 
 ```
 uv run --env-file .env slack-radio --dry-run   # print the script
-uv run --env-file .env slack-radio             # write out/episodes/*.mp3 and out/feed.xml
+uv run --env-file .env slack-radio             # write episodes/*.mp3 and feed.xml under out/
 uv run python -m http.server 8000 --bind <this-machine-ip> -d out
 ```
 
@@ -45,7 +48,8 @@ On a machine that stays on, with the phone and that machine in the same tailnet:
    ```
 
    Generate `<random>` with `uv run python -c "import secrets; print(secrets.token_urlsafe(16))"`,
-   then `mkdir -p out && touch out/index.html` to hide the directory listing.
+   then `mkdir -p out && touch out/index.html` to hide the directory listing. The command above
+   now writes there too.
 2. Make sure the phone can reach port 8000. If the tailnet's access rules only allow SSH between
    your devices, add one: source `autogroup:member`, destination `autogroup:self`, port
    `tcp:8000`. If ufw is on, allow only the phone:

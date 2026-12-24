@@ -1,3 +1,5 @@
+from slack_sdk.errors import SlackApiError
+
 from slack_radio.slack import fetch_unreads
 
 USERS = {"ME": "Me", "U1": "Alice", "U2": "Bob", "UB": "Grafana"}
@@ -82,3 +84,25 @@ def test_fetch_unreads():
 def test_fetch_unreads_without_skip_includes_all_channels():
     _, convs, _ = fetch_unreads(FakeSlack())
     assert "ext-ops-prod" in [c.name for c in convs]
+
+
+def test_a_user_slack_will_not_describe_does_not_stop_the_episode():
+    class Slack(FakeSlack):
+        def users_info(self, user):
+            if user == "U1":
+                raise SlackApiError("user_not_visible", {"ok": False})
+            return super().users_info(user)
+
+    _, convs, name_of = fetch_unreads(Slack())
+    assert name_of("U1") == "someone"
+    assert ["someone"] in [[m.author for m in c.messages] for c in convs]
+
+
+def test_a_reply_also_sent_to_the_channel_is_read_once(monkeypatch):
+    reply = {"ts": "104", "user": "U2", "text": "answer", "thread_ts": "101"}
+    broadcast = reply | {"subtype": "thread_broadcast"}
+    old_thread = broadcast | {"ts": "106", "thread_ts": "50", "text": "late"}
+    monkeypatch.setitem(HISTORY, "C1", [old_thread, broadcast, *HISTORY["C1"]])
+    general = next(c for c in fetch_unreads(FakeSlack())[1] if c.name == "general")
+    assert [m.text for m in general.messages] == ["my question", "third", "late"]
+    assert [r.text for r in general.messages[0].replies] == ["answer"]

@@ -4,6 +4,7 @@ from fnmatch import fnmatch
 from functools import cache
 
 from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
 from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
 
 TYPES = "im,mpim,private_channel,public_channel"
@@ -42,7 +43,10 @@ def fetch_unreads(
 
     @cache
     def user(uid: str) -> dict:
-        return client.users_info(user=uid)["user"]
+        try:
+            return client.users_info(user=uid)["user"]
+        except SlackApiError:  # one hidden or deleted user must not stop the episode
+            return {"name": "someone", "profile": {}}
 
     def user_name(uid: str) -> str:
         u = user(uid)
@@ -77,7 +81,14 @@ def fetch_unreads(
                 channel=c["id"], oldest=last_read, limit=MAX_PER_CONVERSATION
             )["messages"]
             messages = []
+            threads = {m["ts"] for m in history if m.get("reply_count")}
             for m in reversed(history):
+                # Also sent to the channel, but read with its thread.
+                if (
+                    m.get("subtype") == "thread_broadcast"
+                    and m.get("thread_ts") in threads
+                ):
+                    continue
                 replies = []
                 if m.get("reply_count"):
                     thread = client.conversations_replies(

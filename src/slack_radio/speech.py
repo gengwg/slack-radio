@@ -23,6 +23,13 @@ def _spoken(name: str) -> str:
     return re.sub(r"[-_]+", " ", name)
 
 
+def _host(url: str) -> str:
+    try:
+        return urlparse(url).hostname or "a website"
+    except ValueError:  # a placeholder such as http://[NODE_IP]:8080
+        return "a website"
+
+
 def _angle(match: re.Match, name_of: NameOf) -> str:
     body = match.group(1)
     target, _, label = body.partition("|")
@@ -36,7 +43,7 @@ def _angle(match: re.Match, name_of: NameOf) -> str:
         return f"at {target[1:]}"
     if target.startswith("mailto:"):
         return label or target[7:]
-    host = urlparse(target).hostname or "a website"
+    host = _host(target)
     return f"{label} (link to {host})" if label else f"link to {host}"
 
 
@@ -50,7 +57,7 @@ def speakable(text: str, name_of: NameOf) -> str:
     text = CODE_BLOCK.sub(code, text)
     text = MD_LINK.sub(r"\1", text)
     text = ANGLE.sub(lambda m: _angle(m, name_of), text)
-    text = URL.sub(lambda m: f"link to {urlparse(m.group(0)).hostname}", text)
+    text = URL.sub(lambda m: f"link to {_host(m.group(0))}", text)
     text = EMOJI_CODE.sub("", text)
     text = EMOJI_CHAR.sub("", text)
     text = re.sub(r"^&gt;\s?", "Quote: ", text, flags=re.MULTILINE)
