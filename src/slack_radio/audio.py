@@ -15,6 +15,7 @@ CHAPTER_GAP = 1.0
 CONCURRENCY = 4
 RETRIES = 3
 UNSPEAKABLE = "This message can't be read aloud."
+UNSPEAKABLE_RUN = "These messages can't be read aloud."
 
 
 async def _synthesize(jobs: list[tuple[Line, str, Path]]) -> None:
@@ -38,16 +39,23 @@ async def _synthesize(jobs: list[tuple[Line, str, Path]]) -> None:
                 return
             except NoAudioReceived:
                 pass  # Also raised for a script the voice does not know.
-            # Replace only the message it cannot speak. If the service itself is
-            # down, the replacement fails too and stops the run.
-            spoken = bytearray()
+            # Replace only the messages it cannot speak, with one notice for those
+            # in a row. The notice is spoken after every failure all the same: if
+            # the service itself is down, it fails too and stops the run.
+            spoken: list[bytes] = []
+            run = 0
             for part in line.parts or [line.text]:
                 try:
                     await speak(part, voice, path)
+                    run = 0
                 except NoAudioReceived:
-                    await speak(UNSPEAKABLE, voice, path)
-                spoken += path.read_bytes()
-            path.write_bytes(spoken)
+                    run += 1
+                    notice = UNSPEAKABLE if run == 1 else UNSPEAKABLE_RUN
+                    await speak(notice, voice, path)
+                    if run > 1:
+                        spoken.pop()
+                spoken.append(path.read_bytes())
+            path.write_bytes(b"".join(spoken))
 
     await asyncio.gather(*(one(*job) for job in jobs))
 
