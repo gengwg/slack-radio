@@ -161,6 +161,30 @@ def test_a_service_that_fails_midway_stops_the_run(tmp_path, monkeypatch):
         audio.render(chapters, {NARRATOR: "a", "U1": "b"}, tmp_path / "ep.mp3", "Test")
 
 
+def test_a_short_outage_stops_the_run_instead_of_dropping_messages(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    class Recovering(FakeTTS):
+        async def save(self, path):
+            calls.append(self.text)
+            if len(calls) in (3, 4, 5):  # after both introductions
+                raise NoAudioReceived("No audio was received.")
+            await super().save(path)
+
+    monkeypatch.setattr(audio.edge_tts, "Communicate", Recovering)
+    monkeypatch.setattr(audio, "RETRIES", 1)
+    monkeypatch.setattr(audio, "CONCURRENCY", 1)
+    parts = ["One.", "Two.", "Three."]
+    chapters = [
+        Chapter("Intro", [Line(NARRATOR, "Hello."), Line(NARRATOR, "Alice.")]),
+        Chapter("Alice", [Line("U1", " ".join(parts), parts)]),
+    ]
+    with pytest.raises(NoAudioReceived):
+        audio.render(chapters, {NARRATOR: "a", "U1": "b"}, tmp_path / "e.mp3", "Test")
+
+
 def test_render_with_real_tts(tmp_path):
     """Hits the network: Microsoft Edge TTS."""
     chapters = [Chapter("Intro", [Line(NARRATOR, "Hello."), Line("U1", "Hi there.")])]
